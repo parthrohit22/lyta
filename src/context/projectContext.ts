@@ -1,4 +1,4 @@
-export const CONTEXT_SELECTION_POLICY_VERSION = "2026-08-21"
+export const CONTEXT_SELECTION_POLICY_VERSION = "2026-11-03"
 
 export const PROJECT_CONTEXT_KINDS = ["finding", "decision", "risk", "assumption", "follow-up", "summary"] as const
 

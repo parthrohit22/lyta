@@ -1,8 +1,10 @@
 name: CI
 
 on:
+  # No branch filter: stacked pull requests target a parent feature branch
+  # rather than main, and a `branches: [main]` filter would silently skip
+  # verification for every one of them.
   pull_request:
-    branches: [main]
   push:
     branches: [main]
 
