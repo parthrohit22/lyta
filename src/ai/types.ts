@@ -118,6 +118,8 @@ export type ModelErrorCode =
   | "invalid_output"
   | "not_configured"
   | "no_compatible_model"
+  /** The provider rejected the credential (401/403). Never retried: another attempt with the same key cannot succeed, and repeated failures can get the key blocked at the provider. */
+  | "credential_rejected"
   | "upstream"
 
 const RETRYABLE: ReadonlySet<ModelErrorCode> = new Set(["timeout", "rate_limited", "unavailable", "upstream"])
@@ -164,13 +166,17 @@ export function normalizeModelError(
       ? "cancelled"
       : name === "ModelTimeoutError" || /timed out|timeout/.test(text)
         ? "timeout"
-        : status === 402 || /neurons|billing|quota|credit|allocation|spend limit/.test(text)
-          ? "billing_limit"
-          : status === 429 || /rate limit|too many requests/.test(text)
-            ? "rate_limited"
-            : (status !== undefined && status >= 500) || /unavailable|capacity|overloaded|bad gateway/.test(text)
-              ? "unavailable"
-              : "upstream"
+        : // Checked before billing_limit: a 401 body often mentions "quota" or
+          // "credit" too, and a rejected key is the more actionable diagnosis.
+          status === 401 || status === 403 || /unauthorized|forbidden|invalid api key|incorrect api key/.test(text)
+          ? "credential_rejected"
+          : status === 402 || /neurons|billing|quota|credit|allocation|spend limit/.test(text)
+            ? "billing_limit"
+            : status === 429 || /rate limit|too many requests/.test(text)
+              ? "rate_limited"
+              : (status !== undefined && status >= 500) || /unavailable|capacity|overloaded|bad gateway/.test(text)
+                ? "unavailable"
+                : "upstream"
 
   return new ModelError(code, `Model call failed (${code}).`, { cause: error, ...context })
 }

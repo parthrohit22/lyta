@@ -189,6 +189,25 @@ test("a billing-limit failure is not retried or sent to the fallback, and says s
   assert.equal(describeModelFailure(error).message, "Deep Review has reached its usage limit for now. Please retry later.")
 })
 
+test("a rejected provider credential is not retried or sent to the fallback", async () => {
+  const ai = recordingAI(() => {
+    throw Object.assign(new Error("Gateway returned HTTP 401."), { status: 401 })
+  })
+
+  const error = await runAI({ AI: ai.AI }, [{ role: "user", content: "hi" }], { mode: "deep" }).catch((caught) => caught)
+
+  assert.equal(error.code, "credential_rejected")
+  // Deep Review has both a retry and a fallback configured; neither is spent,
+  // because another call with the same key cannot succeed and repeated
+  // failures can get the key blocked at the provider.
+  assert.equal(ai.calls.length, 1)
+  assert.equal(
+    describeModelFailure(error).message,
+    "The model provider rejected LYTA's credential. An operator needs to check the provider key."
+  )
+  assert.equal(describeModelFailure(error).retryable, false)
+})
+
 test("structured output retries an unusable reply and then returns the validated value", async () => {
   let attempt = 0
   const ai = recordingAI(() => ({ response: attempt++ === 0 ? "not json" : '{"verdict":"ok"}' }))

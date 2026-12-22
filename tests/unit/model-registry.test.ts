@@ -9,6 +9,7 @@ import {
   resolveProfile,
   validateRegistry
 } from "../../src/ai/registry"
+import { IMAGE_TOKEN_ALLOWANCE, estimateTokens } from "../../src/ai/provider"
 import { ModelError, type ModelRegistryEntry, type ProductProfile, type ProductProfileId } from "../../src/ai/types"
 import { MODEL_PROFILES, getModelProfile } from "../../src/config/modelProfiles"
 
@@ -128,6 +129,70 @@ test("a request larger than a model's context window skips that model", () => {
 
   assert.equal(resolution.primary.id, "workers-ai/llama-4-scout-17b-16e-instruct")
   assert.equal(resolution.fallback, undefined, "the 8B fallback's ~8K context cannot hold this request")
+})
+
+test("an image counts towards the context estimate that gates model selection", () => {
+  // A data URL's base64 is enormous next to the tokens the decoded image
+  // actually costs, so the estimate is per-image rather than per-character.
+  const dataUrl = "data:image/png;base64," + "A".repeat(400_000)
+  const imageOnly = [{ role: "user" as const, content: [{ type: "image_url" as const, image_url: { url: dataUrl } }] }]
+
+  // Regression: this used to be 0, which made minContextTokens inert for
+  // exactly the vision requests under the most context pressure.
+  assert.equal(estimateTokens(imageOnly), IMAGE_TOKEN_ALLOWANCE)
+  assert.ok(estimateTokens(imageOnly) > 0)
+
+  // Still far below the raw character count, so a model that can serve the
+  // request is not rejected for it.
+  assert.ok(estimateTokens(imageOnly) < dataUrl.length / 4)
+
+  const withText = [
+    {
+      role: "user" as const,
+      content: [
+        { type: "text" as const, text: "B".repeat(400) },
+        { type: "image_url" as const, image_url: { url: dataUrl } }
+      ]
+    }
+  ]
+
+  assert.equal(estimateTokens(withText), IMAGE_TOKEN_ALLOWANCE + 100)
+
+  // Two images cost twice one.
+  const twoImages = [
+    {
+      role: "user" as const,
+      content: [
+        { type: "image_url" as const, image_url: { url: dataUrl } },
+        { type: "image_url" as const, image_url: { url: dataUrl } }
+      ]
+    }
+  ]
+
+  assert.equal(estimateTokens(twoImages), IMAGE_TOKEN_ALLOWANCE * 2)
+
+  // Text-only messages are unchanged by the switch to per-part rounding.
+  assert.equal(estimateTokens([{ role: "user" as const, content: "C".repeat(4_000) }]), 1_000)
+})
+
+test("a vision request too large for a model's context window skips that model", () => {
+  const vision: ModelRegistryEntry = {
+    ...findRegistryEntry("workers-ai/llama-4-scout-17b-16e-instruct")!,
+    id: "workers-ai/small-vision",
+    limits: { contextTokens: 1_000, maxOutputTokens: 4_096 }
+  }
+  const registry = [...MODEL_REGISTRY, vision]
+  const profiles = cloneProfiles()
+  profiles["visual-review"].candidates = ["workers-ai/small-vision", "workers-ai/llama-4-scout-17b-16e-instruct"]
+
+  const resolution = resolveProfile("visual-review", {
+    registry,
+    profiles,
+    requires: ["vision"],
+    minContextTokens: IMAGE_TOKEN_ALLOWANCE
+  })
+
+  assert.equal(resolution.primary.id, "workers-ai/llama-4-scout-17b-16e-instruct", "a 1K-context vision model cannot hold an image request")
 })
 
 test("a profile with no compatible model fails clearly instead of picking an incompatible one", () => {

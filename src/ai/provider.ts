@@ -100,17 +100,36 @@ export function hasImageContent(messages: AiChatMessage[]) {
   return messages.some((message) => Array.isArray(message.content) && message.content.some((part) => part.type === "image_url"))
 }
 
-/** Rough token estimate (≈4 characters per token) used only to rule out models whose context window is clearly too small. */
+/**
+ * Flat context allowance for one image part.
+ *
+ * An image is counted per-image, not by the length of its encoded URL: a data
+ * URL's base64 runs to tens or hundreds of thousands of characters, while a
+ * vision model charges on the order of a thousand tokens for the decoded
+ * image. Counting characters would overstate a single screenshot by ~100x and
+ * make resolveProfile() reject models that can comfortably serve the request.
+ * This is a deliberately conservative allowance, not a provider-exact count —
+ * it exists to keep the context filter from reading zero, which is what it did
+ * before (an image contributed nothing at all).
+ */
+export const IMAGE_TOKEN_ALLOWANCE = 1_600
+
+/**
+ * Rough token estimate (≈4 characters per token for text, IMAGE_TOKEN_ALLOWANCE
+ * per image) used only to rule out models whose context window is clearly too
+ * small. Always an estimate: never use it for billing or truncation.
+ */
 export function estimateTokens(messages: AiChatMessage[]) {
-  const characters = messages.reduce((total, message) => {
+  return messages.reduce((total, message) => {
     if (typeof message.content === "string") {
-      return total + message.content.length
+      return total + Math.ceil(message.content.length / 4)
     }
 
-    return total + message.content.reduce((sum, part) => sum + (part.type === "text" ? part.text.length : 0), 0)
+    return (
+      total +
+      message.content.reduce((sum, part) => sum + (part.type === "text" ? Math.ceil(part.text.length / 4) : IMAGE_TOKEN_ALLOWANCE), 0)
+    )
   }, 0)
-
-  return Math.ceil(characters / 4)
 }
 
 export function isReadableStream(value: unknown): value is ReadableStream<Uint8Array> {

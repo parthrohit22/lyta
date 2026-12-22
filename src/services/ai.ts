@@ -44,10 +44,12 @@ export interface PolicyOptions {
 
 /**
  * Failures another attempt can't fix: the caller gave up, the account is out
- * of budget (every Workers AI model draws on the same allocation), or routing
- * is misconfigured. Retrying them only adds latency and cost.
+ * of budget (every Workers AI model draws on the same allocation), routing is
+ * misconfigured, or the provider rejected the credential. Retrying them only
+ * adds latency and cost — and for a rejected credential, repeated attempts can
+ * get the key blocked at the provider.
  */
-const STOP_RETRYING: ReadonlySet<ModelError["code"]> = new Set(["cancelled", "billing_limit", "not_configured"])
+const STOP_RETRYING: ReadonlySet<ModelError["code"]> = new Set(["cancelled", "billing_limit", "not_configured", "credential_rejected"])
 
 class ModelTimeoutError extends Error {
   override name = "ModelTimeoutError"
@@ -357,6 +359,7 @@ const FAILURE_MESSAGES: Record<ModelError["code"], (label: string) => string> = 
   invalid_output: (label) => `${label} returned a reply LYTA could not use. Please retry.`,
   not_configured: () => "Model routing is misconfigured. An operator needs to fix it before this can run.",
   no_compatible_model: (label) => `${label} has no compatible model available.`,
+  credential_rejected: () => "The model provider rejected LYTA's credential. An operator needs to check the provider key.",
   upstream: (label) => `${label} failed. Please retry.`
 }
 

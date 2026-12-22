@@ -325,3 +325,31 @@ test("normalizeModelError maps timeouts, cancellations and unknown failures", ()
   assert.equal(normalizeModelError("weird").retryable, true)
   assert.equal(normalizeModelError(new ModelError("invalid_output", "bad")).retryable, false)
 })
+
+test("a provider rejecting the credential is classified as credential_rejected, not a retryable upstream failure", () => {
+  for (const status of [401, 403]) {
+    const normalized = normalizeModelError(Object.assign(new Error(`Gateway returned HTTP ${status}.`), { status }), {
+      provider: "gateway-external",
+      model: "openai/gpt-4o-mini"
+    })
+
+    assert.equal(normalized.code, "credential_rejected")
+    assert.equal(normalized.retryable, false)
+    // The provider's own text never reaches the message.
+    assert.equal(normalized.message, "Model call failed (credential_rejected).")
+  }
+
+  assert.equal(normalizeModelError(new Error("Incorrect API key provided")).code, "credential_rejected")
+
+  // A rejected credential outranks the billing wording these bodies often
+  // also carry; the key, not the balance, is what an operator must fix.
+  assert.equal(
+    normalizeModelError(Object.assign(new Error("401 unauthorized: quota exceeded for this credit grant"), { status: 401 })).code,
+    "credential_rejected"
+  )
+
+  // Neighbouring statuses keep their existing classification.
+  assert.equal(normalizeModelError(Object.assign(new Error("x"), { status: 402 })).code, "billing_limit")
+  assert.equal(normalizeModelError(Object.assign(new Error("x"), { status: 429 })).code, "rate_limited")
+  assert.equal(normalizeModelError(Object.assign(new Error("x"), { status: 503 })).code, "unavailable")
+})
